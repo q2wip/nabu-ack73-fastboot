@@ -1,12 +1,29 @@
 # nabu ACK 7.3.2 / crDroid Android 17 fastboot 刷机包
 
-适用于小米平板 5（`nabu` / `nabu_ack73`）的完整 fastboot 一键刷入包，基于设备树 `2cd37b0`、集成内核 `397de130eda1`、vendor `630b7394`。
+适用于小米平板 5（`nabu` / `nabu_ack73`）的完整 fastboot 一键刷入包，基于 **S143 完整构建**：设备树 `e245210`、集成内核 `397de130eda1`、vendor `630b7394`。
 
 ## 下载
 
-前往 [Releases](../../releases/latest) 下载 `nabu-ack73-S130-full-fastboot.zip`（约 1.6 GiB）。
+前往 [Releases](../../releases/latest) 下载 `nabu-ack73-S144-full-fastboot.zip`（1,701,734,301 B，约 1.58 GiB）。
 
-- SHA-256：`8724e3f3c76f463dbb32d7259c89695e02e16955b8f607b345b94221828de980`
+- SHA-256：`a7076c39ca8a3e2262354578e07dcdcf1b29f38b36074ff1a0f517cd57aa1f05`
+- 校验文件：`nabu-ack73-S144-full-fastboot.zip.sha256`
+
+旧版 S130 包保留在历史 Release `s130-20261231`。
+
+## 更新内容与修复的问题（相对 S130 包）
+
+本包基于 **S143 完整构建**（设备树 `2cd37b0` → `e245210`；集成内核 `397de130eda1` 不变；vendor `630b7394` 不变），全部 10 个分区镜像改为 S143 构建产物，不再是实机旧快照；`system/system_ext/product` 从 2026-12-22 实机镜像更新为 2026-12-31 构建，`vendor/odm/boot/dtbo/vendor_boot/vbmeta/vbmeta_system` 同步更新。
+
+主要修复与更新：
+
+1. **B 槽无法启动（S141 零 dtbo）**：原 `prebuilt/dtbo-m3.img` 含 13 个 generic sm8150 overlay，B 槽拿到真实 dtbo 后与 ACK 7.3 单一完整 DTB 冲突，启动约 5.5 s 掉回 fastboot。改为 4 KiB 全 0 + AVB footer 补齐 32 MiB，B 槽可正常启动。
+2. **Android 侧 bootctl HAL 失效（S143 service override）**：S139 用 bind-mount 覆盖 stock `android.hardware.boot-service.qti`，但目标 `hal_bootctl_default_exec` 属 `exec_type`，SELinux `domain.te` neverallow `mounton`，mount 被拒，Android 仍运行 stock legacy-sg HAL（mainline 内核无 `/dev/sg*`，只有 `/dev/ufs-bsg0`）。改为 `init.nabu-ack73.rc` override `service vendor.boot-qti` 直接执行 `_nabu` BSG HAL；已实机验证 `vendor.boot-qti` 运行 `_nabu`、`IBootControl AIDL service running`、无 mounton AVC，Android 内 OTA/切槽链路恢复。
+3. **recovery 切槽失败（S137/S138/S139）**：补 bootctl HAL UFS sysfs SELinux 权限，并在 `vendor_boot` recovery ramdisk 用 BSG prebuilt 覆盖 recovery HAL，sideload 切槽成功。
+4. **擦除 userdata 后 WiFi/传感器/Modem 异常（S135 DSP 运行时目录）**：init 在 `post-fs-data` 预建 `/data/vendor/{rmtfs,tmp,hexagonrpcd-root}` 并 `restorecon` 为 `vendor_nabu_dsp_data_file`，避免 `vendor_qti_init_shell` mkdir 被 SELinux 拒绝导致 rmtfs/modem crash loop、无 `wlan0`、传感器配置复制失败；已删除目录重启实测可自动重建。
+5. **测试 ADB 公钥清理（S127/S129/S136）**：`product.img` 移除 `/etc/security/adb_keys` 测试公钥（`882d4400…` 不存在）；`vendor_boot.img` 为无测试 key 的清理重建版本，保留 recovery 显示/触控修复。
+6. **随 S143 构建同步更新**：S135/S136 完整重建后的 system/system_ext/product；S139 recovery BSG HAL；vbmeta/vbmeta_system 重新签名并与 S143 镜像匹配（打包补零到 128 KiB）；`super_empty.img` 保持 `566bc603…`。
+7. **OTA 流程恢复可用**：S143 vendor 修复后 Android 侧 `IBootControl` 正常，可直接走 OTA 流程；fastboot 包与 OTA 二选一即可。
 
 ## 包内容
 
@@ -14,11 +31,13 @@
 
 | 阶段 | 分区镜像 |
 | --- | --- |
-| bootloader | `boot.img`、`dtbo.img`、`vendor_boot.img`（无测试 ADB 公钥的清理重建版，`0a4bf874…`）、`vbmeta.img`、`vbmeta_system.img` |
-| fastbootd | `system.img`、`system_ext.img`、`product.img`、`odm.img`、`vendor.img`（`system/system_ext/product` 为 Android sparse 镜像） |
-| super | `super_empty.img`（`fastboot wipe-super` 重建动态分区表） |
+| bootloader | `boot.img`、`dtbo.img`（S141 零 dtbo）、`vendor_boot.img`（S139 recovery BSG HAL）、`vbmeta.img`、`vbmeta_system.img`（补零至 128 KiB） |
+| fastbootd | `system.img`、`system_ext.img`、`product.img`（无测试 ADB 公钥）、`odm.img`、`vendor.img`（含 S143 BSG bootctl service override） |
+| super | `super_empty.img`（`566bc603…`，`fastboot wipe-super` 重建动态分区表） |
 
-来源：`boot/dtbo/vbmeta/vbmeta_system/vendor/odm` 与 `system/system_ext/product` 从实机槽 A 通过 KernelSU root 只读提取；`vendor_boot` 由清理后的设备树 `2cd37b0` + 内核 `397de130eda1` 重建（已移除测试 ADB 公钥）；`super_empty.img` 沿用当前构建产物。
+全部镜像来自 S143 完整 `m -j4 bacon` 构建产物（2026-12-31 19:21 CST），不是实机旧快照；`system/system_ext/product` 为构建输出的 Android sparse 镜像。`vbmeta`/`vbmeta_system` 构建输出 65536 B，打包时补零到 131072 B 匹配分区，AVB 签名仍通过校验。
+
+`boot.img` 为标准镜像（不含 KernelSU）；S143 `boot-ksu-128.img`（`9d8337f2…`）未打入本包，需要 root 时单独刷 `boot_<slot>`。
 
 ## 刷入
 
@@ -27,8 +46,8 @@
 Linux / macOS：
 
 ```bash
-unzip nabu-ack73-S130-full-fastboot.zip
-cd nabu-ack73-S130-full-fastboot
+unzip nabu-ack73-S144-full-fastboot.zip
+cd nabu-ack73-S144-full-fastboot
 chmod +x flash-all.sh
 ./flash-all.sh --check-only   # 只做本地 SHA256 与 bootloader/fastbootd 门禁检查，不刷写
 ./flash-all.sh --wipe         # 完整刷入并擦除 userdata/metadata（从原厂/其他 ROM 首次刷入必须）
@@ -41,11 +60,11 @@ Windows：将 `adb.exe` / `fastboot.exe` 加入 PATH 或放到解压目录，运
 
 ## 验证状态与注意
 
-- `flash-all.sh --check-only` 已在实机 `nabu`（序列号 `2d3c290a`、槽 A）通过 bootloader 与 fastbootd 门禁检查。
-- 包内 `vendor_boot.img`（`0a4bf874…`）已在实机刷入并验证：Android 正常启动、4 个 remoteproc running、无模块错误、SELinux Enforcing；新 vendor_boot 的 fastbootd 也可正常进入并返回。
-- **完整包尚未做端到端实刷**：`fastboot flash` 全部 10 分区、`wipe-super`、`--wipe` 路径未在实机整体执行；`flash-all.bat` 未在 Windows 运行。
-- `product.img` 为实机 2026-12-22 构建镜像，仍包含原 `/etc/security/adb_keys` 测试公钥（仅公钥，无对应私钥）。
-- `system/system_ext/product` 为实机当前运行的 2026-12-22 构建，不是当前源码重新构建；`vendor_boot` 已替换为无测试公钥版本。
-- 仅刷写当前活动槽的上述 10 个分区；不切换槽位，不写槽 B，不触碰 `persist`、`modemst`、`fsg`、`fsc`、`GPT`、`xbl` 等分区；不包含原厂基带/固件分区。
+- S143 `vendor.img`（`475e0818…`）已通过 fastbootd `fastboot flash vendor_b` 在实机 B 槽验证：`vendor.boot-qti` 运行 `_nabu`、`IBootControl AIDL service running`、无 `mounton hal_bootctl_default_exec` AVC，`wlan0`/6 传感器/4 remoteproc/S135 三个 `/data/vendor` 目录均正常。
+- S141 零 dtbo 修复后 B 槽可正常启动；S135 建目录逻辑已删除目录重启实测；S139 recovery BSG HAL 已随 S141 sideload 切槽验证。
+- **完整包尚未做端到端实刷**：`fastboot flash` 全部 10 分区、`wipe-super`、`--wipe` 路径未在实机整体执行；`--check-only` 也未在当前设备运行（本机从 Android 进 bootloader 可能直接关机）；已验证 `SHA256SUMS` 11/11、`bash -n flash-all.sh`、`unzip -t`。
+- `product.img` 已确认无 `/etc/security/adb_keys` 测试公钥；`flash-all.bat` 未在 Windows 运行。
+- 仅刷写当前活动槽的上述 10 个分区；不切换槽位，不触碰 `persist`、`modemst`、`fsg`、`fsc`、`GPT`、`xbl` 等分区；不包含原厂基带/固件分区。
 - 从原厂或其他 ROM 首次刷入请务必使用 `--wipe`；有未合并快照时先在 bootloader 执行 `fastboot snapshot-update cancel`。
+- S143 vendor 已修复 Android 侧 BSG bootctl HAL，`IBootControl`/`update_engine`/`vold` 可正常工作，现在也可以直接走 OTA 流程；fastboot 包与 OTA 二选一即可。
 - 本包包含设备专有 vendor/系统组件，仅供该设备个人刷机/测试使用，与小米、crDroid、LineageOS 无官方关联；请自行评估使用风险。
